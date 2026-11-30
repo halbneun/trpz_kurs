@@ -151,7 +151,9 @@ public class Desktop extends Application {
     attempt(this::refresh);
   }
 
-  void extensions() {}
+  void extensions() {
+    new PlanningTab(this).install();
+  }
 
   public static void main(String[] args) {
     launch(args);
