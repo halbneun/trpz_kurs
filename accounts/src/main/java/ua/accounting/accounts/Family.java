@@ -1,0 +1,85 @@
+package ua.accounting.accounts;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.*;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+public class Family {
+  private final JdbcTemplate db;
+  private final Ledger ledger;
+
+  public Family(JdbcTemplate db, Ledger ledger) {
+    this.db = db;
+    this.ledger = ledger;
+  }
+
+  record Transfer(long source, long destination, LocalDate day, BigDecimal amount) {}
+
+  record Goal(String name, BigDecimal target) {}
+
+  record Contribution(UUID id, long account, long goal, BigDecimal amount) {}
+
+  @Transactional
+  @PostMapping("/transfers")
+  public void transfer(@RequestBody Transfer t) {
+    if (t.source() == t.destination()) throw Ledger.bad("Виберіть два різні рахунки");
+    UUID debit = UUID.randomUUID(), credit = UUID.randomUUID();
+    ledger.post(new Ledger.Entry(debit, t.source(), t.day(), "EXPENSE", t.amount(), "Переказ"));
+    ledger.post(
+        new Ledger.Entry(credit, t.destination(), t.day(), "INCOME", t.amount(), "Переказ"));
+    db.update("insert into transfer_entries values(?),(?)", debit, credit);
+  }
+
+  @GetMapping("/statistics-data")
+  public List<Map<String, Object>> statistics(
+      @RequestParam LocalDate start, @RequestParam LocalDate end) {
+    return db.queryForList(
+        """
+        select kind, category, sum(amount) amount from entries
+        where day between ? and ? and not exists(select 1 from transfer_entries t where t.entry_id=entries.id)
+        group by kind,category order by kind,category
+        """,
+        start,
+        end);
+  }
+
+  @PostMapping("/goals")
+  public void goal(@RequestBody Goal g) {
+    db.update(
+        "insert into goals(name,target) values(?,?)",
+        Ledger.label(g.name()),
+        Ledger.money(g.target()));
+  }
+
+  @Transactional
+  @PostMapping("/contributions")
+  public void contribute(@RequestBody Contribution c) {
+    if (c.id() == null) throw Ledger.bad("Потрібен ідентифікатор внеску");
+    ledger.post(
+        new Ledger.Entry(
+            c.id(), c.account(), LocalDate.now(), "EXPENSE", c.amount(), "Сімейний фонд"));
+    int added =
+        db.update(
+            "insert into contributions(id,account_id,goal_id,amount) values(?,?,?,?) on"
+                + " conflict(id) do nothing",
+            c.id(),
+            c.account(),
+            c.goal(),
+            c.amount());
+    if (added == 0) throw Ledger.bad("Внесок уже записано");
+    db.update("insert into transfer_entries values(?)", c.id());
+  }
+
+  @GetMapping("/goals")
+  public List<Map<String, Object>> goals() {
+    return db.queryForList(
+        """
+        select g.id,g.name,g.target,coalesce(sum(c.amount),0) saved from goals g
+        left join contributions c on c.goal_id=g.id group by g.id order by g.id
+        """);
+  }
+}

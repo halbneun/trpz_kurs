@@ -7,5 +7,6 @@
     <module>accounts</module>
     <module>gateway</module>
     <module>desktop</module>
+    <module>reports</module>
   </modules>
 </project>

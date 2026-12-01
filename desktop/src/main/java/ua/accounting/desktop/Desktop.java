@@ -153,6 +153,7 @@ public class Desktop extends Application {
 
   void extensions() {
     new PlanningTab(this).install();
+    new FamilyTab(this).install();
   }
 
   public static void main(String[] args) {
