@@ -8,5 +8,6 @@
     <module>gateway</module>
     <module>desktop</module>
     <module>reports</module>
+    <module>exchange</module>
   </modules>
 </project>

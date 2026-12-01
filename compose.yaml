@@ -9,5 +9,16 @@ services:
       - "127.0.0.1:55432:5432"
     volumes:
       - ledger-data:/var/lib/postgresql/data
+  exchange-db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: exchange
+      POSTGRES_USER: exchange
+      POSTGRES_PASSWORD: local-exchange
+    ports:
+      - "127.0.0.1:55433:5432"
+    volumes:
+      - exchange-data:/var/lib/postgresql/data
 volumes:
   ledger-data:
+  exchange-data:
