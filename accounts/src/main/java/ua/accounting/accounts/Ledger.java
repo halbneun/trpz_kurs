@@ -69,15 +69,15 @@ public class Ledger {
     return db.queryForList(
         """
         select a.id, a.name, coalesce(sum(case e.kind when 'INCOME' then e.amount else -e.amount end),0) balance
-        from accounts a left join entries e on e.account_id=a.id group by a.id order by a.id
+        from accounts a left join entries e on e.account_id=a.id and e.status='POSTED' group by a.id order by a.id
         """);
   }
 
   @GetMapping("/entries")
   public List<Entry> entries(@RequestParam(required = false) Long accountId) {
     String sql =
-        "select * from entries "
-            + (accountId == null ? "" : "where account_id=? ")
+        "select * from entries where status='POSTED' "
+            + (accountId == null ? "" : "and account_id=? ")
             + "order by day,id";
     return db.query(
         sql,

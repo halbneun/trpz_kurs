@@ -40,7 +40,7 @@ public class Family {
     return db.queryForList(
         """
         select kind, category, sum(amount) amount from entries
-        where day between ? and ? and not exists(select 1 from transfer_entries t where t.entry_id=entries.id)
+        where status='POSTED' and day between ? and ? and not exists(select 1 from transfer_entries t where t.entry_id=entries.id)
         group by kind,category order by kind,category
         """,
         start,

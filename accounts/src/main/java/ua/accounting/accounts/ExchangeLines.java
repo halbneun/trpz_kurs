@@ -25,7 +25,7 @@ public class ExchangeLines {
     return db.queryForList(
         """
         select e.id,a.name account,e.day,e.kind,e.amount,e.category from entries e join accounts a on a.id=e.account_id
-        where not exists(select 1 from transfer_entries t where t.entry_id=e.id) order by e.day,e.id
+        where e.status='POSTED' and not exists(select 1 from transfer_entries t where t.entry_id=e.id) order by e.day,e.id
         """);
   }
 
