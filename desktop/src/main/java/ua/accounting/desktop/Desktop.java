@@ -155,6 +155,7 @@ public class Desktop extends Application {
     new PlanningTab(this).install();
     new FamilyTab(this).install();
     new ExchangeTab(this).install();
+    new ContractsTab(this).install();
     new OperationsTab(this).install();
   }
 
