@@ -11,7 +11,16 @@ import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 public class Recognition {
-  record Result(String text, String suggestedAmount, byte[] image, String mime) {}
+  record Item(String name, String amount) {}
+
+  record Result(
+      String text,
+      String suggestedAmount,
+      byte[] image,
+      String mime,
+      String merchant,
+      String date,
+      List<Item> items) {}
 
   @PostMapping("/recognize")
   public Result read(@RequestBody byte[] input, @RequestHeader("Content-Type") String type)
@@ -46,7 +55,30 @@ public class Recognition {
               .matcher(text);
       String amount = "";
       while (matches.find()) amount = matches.group(1).replace(',', '.');
-      return new Result(text, amount, Files.readAllBytes(scan), type);
+      List<Item> items = new ArrayList<>();
+      var linePattern = Pattern.compile("^(.+?)" + "\\s+" + "([0-9]+[,.][0-9]{2})$");
+      var datePattern = Pattern.compile("([0-3][0-9])[./-]([01][0-9])[./-]([12][0-9]{3})");
+      String merchant =
+          text.lines().map(String::strip).filter(l -> !l.isBlank()).findFirst().orElse("");
+      String date = "";
+      var dates = datePattern.matcher(text);
+      if (dates.find())
+        try {
+          date =
+              java.time.LocalDate.of(
+                      Integer.parseInt(dates.group(3)),
+                      Integer.parseInt(dates.group(2)),
+                      Integer.parseInt(dates.group(1)))
+                  .toString();
+        } catch (java.time.DateTimeException ignored) {
+        }
+      for (String line : text.lines().toList()) {
+        if (line.toLowerCase(Locale.ROOT)
+            .matches(".*(total|разом|сума|до сплати|пдв|здача|готівка).*")) continue;
+        var m = linePattern.matcher(line.strip());
+        if (m.matches()) items.add(new Item(m.group(1).strip(), m.group(2).replace(',', '.')));
+      }
+      return new Result(text, amount, Files.readAllBytes(scan), type, merchant, date, items);
     } finally {
       try (var files = Files.list(dir)) {
         for (Path f : files.toList()) Files.deleteIfExists(f);
