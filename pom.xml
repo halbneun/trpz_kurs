@@ -9,5 +9,6 @@
     <module>desktop</module>
     <module>reports</module>
     <module>exchange</module>
+    <module>receipts</module>
   </modules>
 </project>
