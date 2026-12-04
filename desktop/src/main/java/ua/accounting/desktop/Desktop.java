@@ -11,7 +11,7 @@ import javafx.scene.layout.*;
 import javafx.stage.Stage;
 
 public class Desktop extends Application {
-  record Account(long id, String name, String balance) {
+  record Account(long id, String name, String balance, boolean shared) {
     public String toString() {
       return name + " (" + balance + " грн)";
     }
@@ -61,7 +61,7 @@ public class Desktop extends Application {
     for (var row : Api.get("ledger/accounts"))
       result.add(
           new Account(
-              row.get("id").asLong(), row.get("name").asText(), row.get("balance").asText()));
+              row.get("id").asLong(), row.get("name").asText(), row.get("balance").asText(), row.get("shared").asBoolean()));
     accounts.getItems().setAll(result);
     accounts.setValue(
         result.stream()
@@ -88,6 +88,10 @@ public class Desktop extends Application {
   }
 
   public void start(Stage window) {
+    SignIn.show(window);
+  }
+
+  void open(Stage window) {
     stage = window;
     TextField name = new TextField();
     name.setPromptText("Назва нового рахунку");
@@ -99,19 +103,31 @@ public class Desktop extends Application {
     ChoiceBox<String> kind = new ChoiceBox<>();
     kind.getItems().addAll("Дохід", "Витрата");
     kind.setValue("Витрата");
-    accounts.setOnAction(e -> attempt(this::history));
+    var newShared = new CheckBox("Спільний");
+    var shared = new CheckBox("Спільний доступ до активного рахунку");
+    accounts.setOnAction(e -> {
+      shared.setSelected(accounts.getValue() != null && accounts.getValue().shared());
+      attempt(this::history);
+    });
     tab(
         "Рахунки",
         new HBox(
             8,
             name,
+            newShared,
             button(
                 "Створити",
                 () -> {
-                  Api.post("ledger/accounts", Map.of("name", name.getText()));
+                  Api.post("ledger/accounts", Map.of("name", name.getText(), "shared", newShared.isSelected()));
                   refresh();
                   name.clear();
+                  newShared.setSelected(false);
                 })),
+        new HBox(8, shared, button("Зберегти доступ", () -> {
+          Api.call("ledger/accounts/" + id() + "/sharing", "PUT",
+              Api.JSON.writeValueAsBytes(Map.of("shared", shared.isSelected())), "application/json");
+          refresh();
+        })),
         new HBox(8, date, kind, amount, category),
         button(
             "Записати операцію",
@@ -136,6 +152,25 @@ public class Desktop extends Application {
             }),
         history);
     extensions();
+    var code = new TextField();
+    code.setEditable(false);
+    tab(
+        "Профіль",
+        button(
+            "Створити одноразове запрошення",
+            () -> {
+              var reply =
+                  Api.call("ledger/identity/invite", "POST", new byte[0], "application/json");
+              code.setText(Api.JSON.readTree(reply).path("code").asText());
+            }),
+        code,
+        button(
+            "Вийти з облікового запису",
+            () -> {
+              Api.post("ledger/identity/logout", Map.of());
+              Api.token = null;
+              SignIn.show(window);
+            }));
     VBox page =
         new VBox(
             10,

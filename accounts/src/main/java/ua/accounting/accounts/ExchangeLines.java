@@ -35,7 +35,7 @@ public class ExchangeLines {
     for (var row : rows) {
       String name = Ledger.label(row.account());
       db.update("insert into accounts(name) values (?) on conflict do nothing", name);
-      Long account = db.queryForObject("select id from accounts where name=?", Long.class, name);
+      Long account = db.queryForObject("select id from accounts where name=? and owner_id=current_setting('finance.uid')::bigint", Long.class, name);
       ledger.post(
           new Ledger.Entry(row.id(), account, row.day(), row.kind(), row.amount(), row.category()));
     }

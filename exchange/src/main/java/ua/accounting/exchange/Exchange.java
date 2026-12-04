@@ -42,7 +42,20 @@ public class Exchange {
   }
 
   static final List<String> HEADER = List.of("id", "account", "day", "kind", "amount", "category");
-  final RestClient ledger = RestClient.create("http://127.0.0.1:8081");
+  final RestClient ledger =
+      RestClient.builder()
+          .baseUrl("http://127.0.0.1:" + System.getenv().getOrDefault("SERVICES_LEDGER_PORT", "8081"))
+          .requestInterceptor(
+              (request, body, next) -> {
+                var attrs =
+                    (org.springframework.web.context.request.ServletRequestAttributes)
+                        org.springframework.web.context.request.RequestContextHolder
+                            .currentRequestAttributes();
+                String token = attrs.getRequest().getHeader("Authorization");
+                if (token != null) request.getHeaders().set("Authorization", token);
+                return next.execute(request, body);
+              })
+          .build();
 
   List<Line> lines() {
     return Arrays.asList(ledger.get().uri("/exchange-lines").retrieve().body(Line[].class));
@@ -129,10 +142,32 @@ public class Exchange {
   }
 
   Connection external() throws SQLException {
-    return DriverManager.getConnection(
-        System.getenv().getOrDefault("EXTERNAL_URL", "jdbc:postgresql://localhost:55433/exchange"),
-        System.getenv().getOrDefault("EXTERNAL_USER", "exchange"),
-        System.getenv().getOrDefault("EXTERNAL_PASSWORD", "local-exchange"));
+    var user =
+        ledger
+            .get()
+            .uri("/identity/me")
+            .retrieve()
+            .body(com.fasterxml.jackson.databind.JsonNode.class);
+    long id = user.required("id").asLong();
+    var connection =
+        DriverManager.getConnection(
+            System.getenv()
+                .getOrDefault("EXTERNAL_URL", "jdbc:postgresql://localhost:55433/exchange"),
+            System.getenv().getOrDefault("EXTERNAL_USER", "exchange"),
+            System.getenv().getOrDefault("EXTERNAL_PASSWORD", "local-exchange"));
+    try (var statement = connection.createStatement()) {
+      String schema = "finance_user_" + Long.toUnsignedString(id);
+      statement.execute("create schema if not exists " + schema);
+      connection.setSchema(schema);
+      statement.execute(
+          "create table if not exists finance_entries(id uuid primary key,account text not null,day"
+              + " date not null,kind text not null,amount numeric(18,2) not null,category text not"
+              + " null)");
+      return connection;
+    } catch (SQLException ex) {
+      connection.close();
+      throw ex;
+    }
   }
 
   @PostMapping("/external/export")

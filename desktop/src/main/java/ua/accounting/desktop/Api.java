@@ -6,6 +6,7 @@ import java.net.http.*;
 import java.time.Duration;
 
 final class Api {
+  static volatile String token;
   static final ObjectMapper JSON = new ObjectMapper();
   private static final HttpClient CLIENT =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
@@ -14,6 +15,7 @@ final class Api {
     var request =
         HttpRequest.newBuilder(URI.create("http://127.0.0.1:8080/api/" + path))
             .timeout(Duration.ofSeconds(95))
+            .header("Authorization", token == null ? "" : "Bearer " + token)
             .header("Content-Type", type)
             .method(
                 method,

@@ -19,7 +19,20 @@ public class Ledger {
     this.db = db;
   }
 
-  public record Account(String name) {}
+  public record Account(String name, boolean shared) {}
+
+  @GetMapping("/health")
+  public String health() {
+    return "ok";
+  }
+
+  @PutMapping("/accounts/{id}/sharing")
+  public void sharing(@PathVariable long id, @RequestBody Sharing scope) {
+    if (db.update("update accounts set shared=? where id=?", scope.shared(), id) != 1)
+      throw bad("Рахунок недоступний для зміни");
+  }
+
+  public record Sharing(boolean shared) {}
 
   public record Entry(
       UUID id, long accountId, LocalDate day, String kind, BigDecimal amount, String category) {}
@@ -57,9 +70,9 @@ public class Ledger {
   public long create(@RequestBody Account account) {
     Long id =
         db.query(
-            "insert into accounts(name) values (?) on conflict(name) do nothing returning id",
+            "insert into accounts(name,shared) values (?,?) on conflict(owner_id,name) do nothing returning id",
             rs -> rs.next() ? rs.getLong(1) : null,
-            label(account.name()));
+            label(account.name()), account.shared());
     if (id == null) throw bad("Рахунок із цією назвою вже існує");
     return id;
   }
@@ -68,7 +81,7 @@ public class Ledger {
   public List<Map<String, Object>> accounts() {
     return db.queryForList(
         """
-        select a.id, a.name, coalesce(sum(case e.kind when 'INCOME' then e.amount else -e.amount end),0) balance
+        select a.id, a.name, a.shared, coalesce(sum(case e.kind when 'INCOME' then e.amount else -e.amount end),0) balance
         from accounts a left join entries e on e.account_id=a.id and e.status='POSTED' group by a.id order by a.id
         """);
   }

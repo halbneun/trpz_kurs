@@ -24,7 +24,20 @@ public class Reports {
     }
   }
 
-  final RestClient ledger = RestClient.create("http://127.0.0.1:8081");
+  final RestClient ledger =
+      RestClient.builder()
+          .baseUrl("http://127.0.0.1:" + System.getenv().getOrDefault("SERVICES_LEDGER_PORT", "8081"))
+          .requestInterceptor(
+              (request, body, next) -> {
+                var attrs =
+                    (org.springframework.web.context.request.ServletRequestAttributes)
+                        org.springframework.web.context.request.RequestContextHolder
+                            .currentRequestAttributes();
+                String token = attrs.getRequest().getHeader("Authorization");
+                if (token != null) request.getHeaders().set("Authorization", token);
+                return next.execute(request, body);
+              })
+          .build();
 
   @GetMapping(value = "/summary", produces = "text/plain;charset=UTF-8")
   public String summary(

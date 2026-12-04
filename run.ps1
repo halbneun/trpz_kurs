@@ -58,7 +58,7 @@ try {
     $ready = $false
     for ($i = 0; $i -lt 60; $i++) {
         if ($processes | Where-Object HasExited) { throw 'A service stopped. See target/service.log in its module.' }
-        try { Invoke-RestMethod 'http://127.0.0.1:8080/api/ledger/accounts' -TimeoutSec 1 | Out-Null; $ready = $true; break } catch { Start-Sleep -Seconds 1 }
+        try { Invoke-RestMethod 'http://127.0.0.1:8080/api/ledger/health' -TimeoutSec 1 | Out-Null; $ready = $true; break } catch { Start-Sleep -Seconds 1 }
     }
     if (-not $ready) { throw 'Startup timed out. See accounts/target/service.log.' }
     mvn -f desktop/pom.xml javafx:run
