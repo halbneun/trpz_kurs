@@ -56,6 +56,7 @@ public class Operations {
         Objects.toString(draft.tags(), ""));
   }
 
+  @Transactional
   @PostMapping("/operations/{id}/copy")
   public UUID copy(@PathVariable UUID id, @RequestBody Copy to) {
     if (to.day() == null) throw Ledger.bad("Вкажіть нову дату");
@@ -71,6 +72,11 @@ public class Operations {
             to.day(),
             id);
     if (n == 0) throw Ledger.bad("Оберіть дохід або витрату");
+    db.update(
+        "insert into entry_parts(entry_id,part_no,item,category,amount) select"
+            + " ?,part_no,item,category,amount from entry_parts where entry_id=?",
+        newId,
+        id);
     return newId;
   }
 

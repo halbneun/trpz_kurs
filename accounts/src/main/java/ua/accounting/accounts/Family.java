@@ -39,9 +39,11 @@ public class Family {
       @RequestParam LocalDate start, @RequestParam LocalDate end) {
     return db.queryForList(
         """
-        select kind, category, sum(amount) amount from entries
-        where status='POSTED' and day between ? and ? and not exists(select 1 from transfer_entries t where t.entry_id=entries.id)
-        group by kind,category order by kind,category
+        select e.kind, coalesce(p.category,e.category) category, sum(coalesce(p.amount,e.amount)) amount
+        from entries e left join entry_parts p on p.entry_id=e.id
+        where e.status='POSTED' and e.day between ? and ?
+          and not exists(select 1 from transfer_entries t where t.entry_id=e.id)
+        group by e.kind,coalesce(p.category,e.category) order by 1,2
         """,
         start,
         end);

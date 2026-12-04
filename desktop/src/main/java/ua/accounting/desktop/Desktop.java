@@ -192,6 +192,7 @@ public class Desktop extends Application {
     new ExchangeTab(this).install();
     new ContractsTab(this).install();
     new OperationsTab(this).install();
+    new CategoryTab(this).install();
   }
 
   public static void main(String[] args) {
