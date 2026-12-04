@@ -15,15 +15,33 @@ import org.springframework.web.server.ResponseStatusException;
 public class Ledger {
   private final JdbcTemplate db;
 
-  public Ledger(JdbcTemplate db) {
+  final ExchangeRates rates;
+
+  public Ledger(JdbcTemplate db, ExchangeRates rates) {
+    this.rates = rates;
     this.db = db;
   }
 
-  public record Account(String name, boolean shared) {}
+  public record Account(String name, String kind, boolean shared, String currency) {}
 
   @GetMapping("/health")
   public String health() {
     return "ok";
+  }
+
+  @Transactional
+  @PutMapping("/accounts/{id}")
+  public void updateAccount(@PathVariable long id, @RequestBody AccountUpdate edit) {
+    if (edit.archived())
+      db.update("update plans set state='CANCELLED' where account_id=? and state='ACTIVE'", id);
+    if (db.update(
+            "update accounts set name=?,kind=?,shared=?,archived=? where id=?",
+            label(edit.name()),
+            accountKind(edit.kind()),
+            edit.shared(),
+            edit.archived(),
+            id)
+        != 1) throw bad("Рахунок недоступний");
   }
 
   @PutMapping("/accounts/{id}/sharing")
@@ -33,6 +51,15 @@ public class Ledger {
   }
 
   public record Sharing(boolean shared) {}
+
+  public record AccountUpdate(String name, String kind, boolean shared, boolean archived) {}
+
+  String accountKind(String kind) {
+    if (kind == null) return "Поточний";
+    if (!List.of("Готівка", "Картка", "Поточний", "Накопичувальний", "Вклад", "Кредит")
+        .contains(kind)) throw bad("Невідомий тип рахунку");
+    return kind;
+  }
 
   public record Entry(
       UUID id, long accountId, LocalDate day, String kind, BigDecimal amount, String category) {}
@@ -51,14 +78,16 @@ public class Ledger {
     if (amount == null || amount.signum() <= 0 || amount.compareTo(BigDecimal.TEN.pow(16)) >= 0)
       throw bad("Недопустима сума");
     try {
-      return amount.setScale(2, RoundingMode.UNNECESSARY);
+      return amount.setScale(
+          CurrencyRegistry.of("UAH").fractionDigits(), RoundingMode.UNNECESSARY);
     } catch (ArithmeticException ex) {
       throw bad("Вкажіть суму з точністю до копійки");
     }
   }
 
   static Entry validate(Entry e) {
-    if (e.id() == null
+    if (e == null
+        || e.id() == null
         || e.day() == null
         || !("INCOME".equals(e.kind()) || "EXPENSE".equals(e.kind())))
       throw bad("Перевірте дату, тип та ідентифікатор");
@@ -70,9 +99,13 @@ public class Ledger {
   public long create(@RequestBody Account account) {
     Long id =
         db.query(
-            "insert into accounts(name,shared) values (?,?) on conflict(owner_id,name) do nothing returning id",
+            "insert into accounts(name,kind,shared,currency) values (?,?,?,?) on"
+                + " conflict(owner_id,name) do nothing returning id",
             rs -> rs.next() ? rs.getLong(1) : null,
-            label(account.name()), account.shared());
+            label(account.name()),
+            accountKind(account.kind()),
+            account.shared(),
+            ExchangeRates.currency(account.currency()).code());
     if (id == null) throw bad("Рахунок із цією назвою вже існує");
     return id;
   }
@@ -81,7 +114,7 @@ public class Ledger {
   public List<Map<String, Object>> accounts() {
     return db.queryForList(
         """
-        select a.id, a.name, a.shared, coalesce(sum(case e.kind when 'INCOME' then e.amount else -e.amount end),0) balance
+        select a.id, a.name,a.kind,a.currency,a.shared,a.archived,a.owner_id, coalesce(sum(case e.kind when 'INCOME' then e.amount else -e.amount end),0) balance
         from accounts a left join entries e on e.account_id=a.id and e.status='POSTED' group by a.id order by a.id
         """);
   }
@@ -112,14 +145,15 @@ public class Ledger {
     try {
       int added =
           db.update(
-              "insert into entries(id,account_id,day,kind,amount,category) values(?,?,?,?,?,?) on"
-                  + " conflict(id) do nothing",
+              "insert into entries(id,account_id,day,kind,amount,category,fx_rate)"
+                  + " values(?,?,?,?,?,?,?) on conflict(id) do nothing",
               e.id(),
               e.accountId(),
               e.day(),
               e.kind(),
               e.amount(),
-              e.category());
+              e.category(),
+              rates.rate(rates.account(e.accountId()), e.day()));
       if (added == 0
           && !Boolean.TRUE.equals(
               db.queryForObject(

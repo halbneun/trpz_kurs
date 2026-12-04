@@ -40,7 +40,8 @@ final class FamilyTab extends Forms {
         };
     var destination = new ComboBox<Desktop.Account>();
     destination.setItems(ui.accounts.getItems());
-    var transfer = field("Сума переказу");
+    var transfer = field("Сума списання");
+    var received = field("Сума зарахування в іншій валюті");
     ui.tab(
         "Сімейний фонд",
         total,
@@ -82,6 +83,7 @@ final class FamilyTab extends Forms {
             8,
             destination,
             transfer,
+            received,
             ui.button(
                 "Переказати",
                 () -> {
@@ -95,7 +97,11 @@ final class FamilyTab extends Forms {
                           "day",
                           LocalDate.now().toString(),
                           "amount",
-                          number(transfer)));
+                          number(transfer),
+                          "received",
+                          received.getText().isBlank()
+                              ? java.math.BigDecimal.ZERO
+                              : number(received)));
                   ui.refresh();
                 })));
     var start = new DatePicker(LocalDate.now().withDayOfMonth(1));

@@ -11,9 +11,9 @@ import javafx.scene.layout.*;
 import javafx.stage.Stage;
 
 public class Desktop extends Application {
-  record Account(long id, String name, String balance, boolean shared) {
+  record Account(long id, String name, String balance, String currency) {
     public String toString() {
-      return name + " (" + balance + " грн)";
+      return name + " (" + balance + " " + currency + ")";
     }
   }
 
@@ -51,6 +51,10 @@ public class Desktop extends Application {
     tabs.getTabs().add(tab);
   }
 
+  String currency() {
+    return Objects.requireNonNull(accounts.getValue(), "Оберіть рахунок").currency();
+  }
+
   long id() {
     return Objects.requireNonNull(accounts.getValue(), "Оберіть рахунок").id();
   }
@@ -61,7 +65,10 @@ public class Desktop extends Application {
     for (var row : Api.get("ledger/accounts"))
       result.add(
           new Account(
-              row.get("id").asLong(), row.get("name").asText(), row.get("balance").asText(), row.get("shared").asBoolean()));
+              row.get("id").asLong(),
+              row.get("name").asText(),
+              row.get("balance").asText(),
+              row.path("currency").asText("UAH")));
     accounts.getItems().setAll(result);
     accounts.setValue(
         result.stream()
@@ -84,7 +91,8 @@ public class Desktop extends Application {
                   + "    "
                   + (row.get("kind").asText().equals("EXPENSE") ? "−" : "+")
                   + row.get("amount").asText()
-                  + " грн");
+                  + " "
+                  + currency());
   }
 
   public void start(Stage window) {
@@ -96,38 +104,85 @@ public class Desktop extends Application {
     TextField name = new TextField();
     name.setPromptText("Назва нового рахунку");
     TextField amount = new TextField();
-    amount.setPromptText("Сума, грн");
+    amount.setPromptText("Сума у валюті рахунку");
     TextField category = new TextField();
     category.setPromptText("Категорія");
     DatePicker date = new DatePicker(LocalDate.now());
     ChoiceBox<String> kind = new ChoiceBox<>();
     kind.getItems().addAll("Дохід", "Витрата");
     kind.setValue("Витрата");
+    var currency = new ChoiceBox<String>();
+    currency.getItems().addAll("UAH", "USD", "EUR");
+    currency.setValue("UAH");
     var newShared = new CheckBox("Спільний");
     var shared = new CheckBox("Спільний доступ до активного рахунку");
-    accounts.setOnAction(e -> {
-      shared.setSelected(accounts.getValue() != null && accounts.getValue().shared());
-      attempt(this::history);
-    });
+    var archived = new CheckBox("Архівний");
+    var accountType = new ChoiceBox<String>();
+    accountType
+        .getItems()
+        .addAll("Готівка", "Картка", "Поточний", "Накопичувальний", "Вклад", "Кредит");
+    accountType.setValue("Поточний");
+    accounts.setOnAction(e -> attempt(this::history));
     tab(
         "Рахунки",
         new HBox(
             8,
             name,
+            accountType,
+            currency,
             newShared,
             button(
                 "Створити",
                 () -> {
-                  Api.post("ledger/accounts", Map.of("name", name.getText(), "shared", newShared.isSelected()));
+                  Api.post(
+                      "ledger/accounts",
+                      Map.of(
+                          "name",
+                          name.getText(),
+                          "kind",
+                          accountType.getValue(),
+                          "shared",
+                          newShared.isSelected(),
+                          "currency",
+                          currency.getValue()));
                   refresh();
                   name.clear();
                   newShared.setSelected(false);
                 })),
-        new HBox(8, shared, button("Зберегти доступ", () -> {
-          Api.call("ledger/accounts/" + id() + "/sharing", "PUT",
-              Api.JSON.writeValueAsBytes(Map.of("shared", shared.isSelected())), "application/json");
-          refresh();
-        })),
+        new HBox(
+            8,
+            archived,
+            shared,
+            button(
+                "Завантажити реквізити",
+                () -> {
+                  for (var row : Api.get("ledger/accounts"))
+                    if (row.path("id").asLong() == id()) {
+                      name.setText(row.path("name").asText());
+                      accountType.setValue(row.path("kind").asText());
+                      shared.setSelected(row.path("shared").asBoolean());
+                      archived.setSelected(row.path("archived").asBoolean());
+                    }
+                }),
+            button(
+                "Зберегти реквізити",
+                () -> {
+                  Api.call(
+                      "ledger/accounts/" + id(),
+                      "PUT",
+                      Api.JSON.writeValueAsBytes(
+                          Map.of(
+                              "name",
+                              name.getText(),
+                              "kind",
+                              accountType.getValue(),
+                              "shared",
+                              shared.isSelected(),
+                              "archived",
+                              archived.isSelected())),
+                      "application/json");
+                  refresh();
+                })),
         new HBox(8, date, kind, amount, category),
         button(
             "Записати операцію",

@@ -115,3 +115,7 @@ drop policy if exists change_scope on accruals;
 create policy change_scope on accruals for update using (exists(select 1 from contracts c join accounts a on a.id=c.account_id where c.id=accruals.contract_id and a.owner_id=nullif(current_setting('finance.uid',true),'')::bigint and not a.archived)) with check (exists(select 1 from contracts c join accounts a on a.id=c.account_id where c.id=accruals.contract_id and a.owner_id=nullif(current_setting('finance.uid',true),'')::bigint and not a.archived));
 drop policy if exists remove_scope on accruals;
 create policy remove_scope on accruals for delete using (exists(select 1 from contracts c join accounts a on a.id=c.account_id where c.id=accruals.contract_id and a.owner_id=nullif(current_setting('finance.uid',true),'')::bigint and not a.archived));
+alter table accounts add column if not exists currency text not null default 'UAH';
+alter table entries add column if not exists fx_rate numeric(19,8) not null default 1;
+create table if not exists fx_rates(code text not null,day date not null,rate numeric(19,8) not null check(rate>0),primary key(code,day));
+grant select,insert on fx_rates to finance_client;
