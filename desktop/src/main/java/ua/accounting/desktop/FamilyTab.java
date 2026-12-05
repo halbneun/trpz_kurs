@@ -19,6 +19,11 @@ final class FamilyTab extends Forms {
     var amount = field("Сума внеску");
     var goals = new ListView<JsonNode>();
     var total = new Label();
+    var deadline = new DatePicker(LocalDate.now().plusMonths(6));
+    var contributors = new TextArea();
+    contributors.setEditable(false);
+    contributors.setPrefRowCount(2);
+    var expense = field("Категорія витрати з фонду");
     Desktop.Action refresh =
         () -> {
           rows(
@@ -49,14 +54,37 @@ final class FamilyTab extends Forms {
             8,
             name,
             target,
+            deadline,
             ui.button(
                 "Створити ціль",
                 () -> {
                   Api.post(
-                      "ledger/goals", Map.of("name", name.getText(), "target", number(target)));
+                      "ledger/goals",
+                      Map.of(
+                          "name",
+                          name.getText(),
+                          "target",
+                          number(target),
+                          "deadline",
+                          deadline.getValue().toString()));
                   refresh.run();
                 })),
         goals,
+        ui.button(
+            "Внески до вибраної цілі",
+            () -> {
+              var out = new StringBuilder();
+              for (var row : Api.get("ledger/contributions/" + selected(goals).path("id").asLong()))
+                out.append(row.path("booked_day").asText())
+                    .append(" · учасник ")
+                    .append(row.path("user_id").asText())
+                    .append(" · ")
+                    .append(row.path("amount").asText())
+                    .append(" грн")
+                    .append(System.lineSeparator());
+              contributors.setText(out.toString());
+            }),
+        contributors,
         new HBox(
             8,
             amount,
@@ -78,6 +106,27 @@ final class FamilyTab extends Forms {
                   ui.refresh();
                 }),
             ui.button("Оновити фонд", refresh)),
+        new HBox(
+            8,
+            expense,
+            ui.button(
+                "Витратити вказану суму з цілі",
+                () -> {
+                  Api.post(
+                      "ledger/fund-spending",
+                      Map.of(
+                          "id",
+                          UUID.randomUUID(),
+                          "goal",
+                          selected(goals).path("id").asLong(),
+                          "day",
+                          LocalDate.now().toString(),
+                          "amount",
+                          number(amount),
+                          "category",
+                          expense.getText()));
+                  refresh.run();
+                })),
         new Label("Переказ з активного рахунку на інший"),
         new HBox(
             8,
@@ -106,6 +155,13 @@ final class FamilyTab extends Forms {
                 })));
     var start = new DatePicker(LocalDate.now().withDayOfMonth(1));
     var end = new DatePicker(LocalDate.now());
+    var onlyActive = new CheckBox("Активний рахунок");
+    var byCategory = field("Фільтр категорії");
+    java.util.function.Supplier<String> filter =
+        () ->
+            (onlyActive.isSelected() ? "&accountId=" + ui.id() : "")
+                + "&category="
+                + java.net.URLEncoder.encode(byCategory.getText(), StandardCharsets.UTF_8);
     var totals = new CheckBox("Лише підсумки");
     var result = new TextArea();
     result.setEditable(false);
@@ -116,19 +172,122 @@ final class FamilyTab extends Forms {
                 + "&end="
                 + end.getValue()
                 + "&totals="
-                + totals.isSelected();
+                + totals.isSelected()
+                + filter.get();
+    var capital =
+        ui.button(
+            "Капітал на кінцеву дату",
+            () -> {
+              var data = Api.get("ledger/capital?day=" + end.getValue());
+              var lines = new StringBuilder();
+              for (var r : data.path("rows"))
+                lines
+                    .append(r.path("name").asText())
+                    .append(" · ")
+                    .append(r.path("balance").asText())
+                    .append(" ")
+                    .append(r.path("currency").asText())
+                    .append(" · ")
+                    .append(r.path("uah").asText())
+                    .append(" UAH")
+                    .append(System.lineSeparator());
+              result.setText(
+                  lines
+                      + "Фонд: "
+                      + data.path("fund").asText()
+                      + " грн. Капітал: "
+                      + data.path("total").asText()
+                      + " грн");
+            });
+    var trend =
+        ui.button(
+            "Динаміка активного рахунку",
+            () -> {
+              var data =
+                  Api.get(
+                      "ledger/balance-history?accountId="
+                          + ui.id()
+                          + "&start="
+                          + start.getValue()
+                          + "&end="
+                          + end.getValue());
+              var lines = new StringBuilder();
+              for (var r : data)
+                lines
+                    .append(r.path("day").asText())
+                    .append(" · ")
+                    .append(r.path("balance").asText())
+                    .append(" ")
+                    .append(ui.currency())
+                    .append(System.lineSeparator());
+              result.setText(lines.toString());
+            });
+    var budgetValue = field("План, грн");
+    var budgetCategory = field("Категорія бюджету");
+    var budgets = new TextArea();
+    budgets.setEditable(false);
+    budgets.setPrefRowCount(3);
+    Desktop.Action loadBudget =
+        () -> {
+          var out = new StringBuilder();
+          for (var r : Api.get("ledger/budget?day=" + end.getValue()))
+            out.append(r.path("category").asText())
+                .append(" · план ")
+                .append(r.path("planned").asText())
+                .append(" · факт ")
+                .append(r.path("actual").asText())
+                .append(" · залишилось ")
+                .append(r.path("remaining").asText())
+                .append(System.lineSeparator());
+          budgets.setText(out.toString());
+        };
+    var chart = new javafx.scene.chart.PieChart();
+    chart.setTitle("Витрати за категоріями");
+    chart.setPrefHeight(240);
+    result.setPrefRowCount(6);
+    var grid = new TableView<JsonNode>();
+    grid.setPrefHeight(160);
+    Map<String, String> columns = new LinkedHashMap<>();
+    columns.put("kind", "Тип");
+    columns.put("category", "Категорія");
+    columns.put("amount", "Сума, UAH");
+    columns.forEach(
+        (key, title) -> {
+          var col = new TableColumn<JsonNode, String>(title);
+          col.setCellValueFactory(
+              x -> new javafx.beans.property.SimpleStringProperty(x.getValue().path(key).asText()));
+          grid.getColumns().add(col);
+        });
     ui.tab(
         "Статистика",
+        new HBox(8, onlyActive, byCategory),
         new HBox(8, start, end, totals),
         new HBox(
             8,
             ui.button(
                 "Показати",
-                () ->
-                    result.setText(
-                        new String(
-                            Api.call(path.get(), "GET", null, "text/plain"),
-                            StandardCharsets.UTF_8))),
+                () -> {
+                  result.setText(
+                      new String(
+                          Api.call(path.get(), "GET", null, "text/plain"), StandardCharsets.UTF_8));
+                  chart.getData().clear();
+                  grid.getItems().clear();
+                  for (var row :
+                      Api.get(
+                          "reports/categories?start="
+                              + start.getValue()
+                              + "&end="
+                              + end.getValue()
+                              + filter.get())) {
+                    grid.getItems().add(row);
+                    if (row.path("kind").asText().equals("EXPENSE"))
+                      chart
+                          .getData()
+                          .add(
+                              new javafx.scene.chart.PieChart.Data(
+                                  row.path("category").asText(), row.path("amount").asDouble()));
+                  }
+                }),
             ui.button(
                 "Зберегти CSV",
                 () -> {
@@ -137,6 +296,46 @@ final class FamilyTab extends Forms {
                     Files.write(
                         f.toPath(), Api.call(path.get() + "&csv=true", "GET", null, "text/plain"));
                 })),
-        result);
+        new HBox(
+            8,
+            capital,
+            trend,
+            ui.button(
+                "Зберегти XLSX",
+                () -> {
+                  var f = file("*.xlsx", true);
+                  if (f != null)
+                    Files.write(
+                        f.toPath(),
+                        Api.call(
+                            path.get().replace("reports/summary?", "reports/xlsx?"),
+                            "GET",
+                            null,
+                            "application/octet-stream"));
+                })),
+        grid,
+        result,
+        chart,
+        new Label("Бюджет за місяць кінцевої дати"),
+        new HBox(
+            8,
+            budgetCategory,
+            budgetValue,
+            ui.button(
+                "Записати план",
+                () -> {
+                  Api.post(
+                      "ledger/budget",
+                      Map.of(
+                          "month",
+                          end.getValue().toString(),
+                          "category",
+                          budgetCategory.getText(),
+                          "planned",
+                          number(budgetValue)));
+                  loadBudget.run();
+                }),
+            ui.button("План і факт", loadBudget)),
+        budgets);
   }
 }

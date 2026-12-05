@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class FinanceTest {
@@ -40,6 +41,48 @@ class FinanceTest {
           new BigDecimal(method.equals("ANNUITY") ? "330.02" : "333.33"),
           rows.getFirst().principalPayment());
     }
+  }
+
+  @Test
+  void occurrenceIdentityIsStableAcrossRetries() {
+    var rule = new Planning.Template(UUID.randomUUID(), 1, start, "EXPENSE", principal, "Оренда");
+    assertEquals(rule.copyFor(start), rule.copyFor(start));
+    assertNotEquals(rule.copyFor(start).id(), rule.copyFor(start.plusMonths(1)).id());
+  }
+
+  @Test
+  void rejectsAmountsWithFractionsOfAKopeck() {
+    assertThrows(RuntimeException.class, () -> Ledger.money(new BigDecimal("12.345")));
+    assertThrows(RuntimeException.class, () -> Ledger.money(BigDecimal.ZERO));
+    assertEquals(new BigDecimal("12.30"), Ledger.money(new BigDecimal("12.3")));
+  }
+
+  @Test
+  void monthEndReturnsToOriginalAnchorAfterLeapDay() {
+    var jan = LocalDate.of(2024, 1, 31);
+    var feb = Planning.Frequency.MONTHLY.following(jan, jan);
+    assertEquals(LocalDate.of(2024, 2, 29), feb);
+    assertEquals(LocalDate.of(2024, 3, 31), Planning.Frequency.MONTHLY.following(feb, jan));
+    assertEquals(jan.plusDays(1), Planning.Frequency.DAILY.following(jan, jan));
+    assertEquals(jan.plusDays(7), Planning.Frequency.WEEKLY.following(jan, jan));
+  }
+
+  @Test
+  void onlyForwardStateTransitionsAreAllowed() {
+    for (var current : Operations.State.values())
+      for (var next : Operations.State.values()) {
+        boolean expected =
+            (current == Operations.State.PLANNED && next != current)
+                || (current == Operations.State.POSTED && next == Operations.State.CANCELLED);
+        assertEquals(expected, current.allows(next));
+      }
+  }
+
+  @Test
+  void descriptorIsSharedButRateIsNotPartOfDescriptor() {
+    assertSame(ExchangeRates.currency("EUR"), ExchangeRates.currency("EUR"));
+    assertNotEquals(ExchangeRates.currency("USD"), ExchangeRates.currency("EUR"));
+    assertThrows(RuntimeException.class, () -> ExchangeRates.currency("XXX"));
   }
 
   @Test

@@ -36,7 +36,10 @@ public class Operations {
 
   private final JdbcTemplate db;
 
-  public Operations(JdbcTemplate db) {
+  final ExchangeRates rates;
+
+  public Operations(JdbcTemplate db, ExchangeRates rates) {
+    this.rates = rates;
     this.db = db;
   }
 
@@ -54,6 +57,26 @@ public class Operations {
         e.category(),
         Objects.toString(draft.description(), ""),
         Objects.toString(draft.tags(), ""));
+  }
+
+  @PutMapping("/operations/{id}")
+  public void edit(@PathVariable UUID id, @RequestBody Draft draft) {
+    var e = Ledger.validate(draft.entry());
+    if (!id.equals(e.id())) throw Ledger.bad("Ідентифікатори запису не збігаються");
+    int count =
+        db.update(
+            "update entries set day=?,kind=?,amount=?,category=?,description=?,tags=? where id=?"
+                + " and account_id=? and status='PLANNED'",
+            e.day(),
+            e.kind(),
+            e.amount(),
+            e.category(),
+            Objects.toString(draft.description(), ""),
+            Objects.toString(draft.tags(), ""),
+            id,
+            e.accountId());
+    if (count != 1)
+      throw Ledger.bad("Редагування дозволено для запланованого запису активного рахунку");
   }
 
   @Transactional
@@ -92,7 +115,26 @@ public class Operations {
             id);
     if (states.isEmpty() || !State.valueOf(states.getFirst()).allows(update.state()))
       throw Ledger.bad("Недоступний перехід статусу");
-    db.update("update entries set status=? where id=?", update.state().name(), id);
+    if (update.state() == State.POSTED) {
+      if (Boolean.TRUE.equals(
+          db.queryForObject(
+              "select exists(select 1 from entries e join entry_parts p on p.entry_id=e.id where"
+                  + " e.id=? group by e.id,e.amount,e.kind having sum(p.amount)<>e.amount or"
+                  + " e.kind<>'EXPENSE')",
+              Boolean.class,
+              id))) throw Ledger.bad("Виправте розподіл перед проведенням");
+      var rate =
+          db.queryForObject(
+              "select a.currency,e.day from entries e join accounts a on a.id=e.account_id where"
+                  + " e.id=?",
+              (r, i) -> Map.entry(r.getString(1), r.getObject(2, LocalDate.class)),
+              id);
+      db.update(
+          "update entries set fx_rate=?,status=? where id=?",
+          rates.rate(rate.getKey(), rate.getValue()),
+          update.state().name(),
+          id);
+    } else db.update("update entries set status=? where id=?", update.state().name(), id);
   }
 
   @GetMapping("/operations/{id}/events")
@@ -102,12 +144,32 @@ public class Operations {
 
   @GetMapping("/operations")
   public List<Map<String, Object>> all(
-      @RequestParam long accountId, @RequestParam(defaultValue = "") String search) {
-    return db.queryForList(
-        """
-        select * from entries where account_id=? and position(lower(?) in lower(category||' '||description||' '||tags))>0 order by day desc,id
-        """,
-        accountId,
-        search);
+      @RequestParam(required = false) Long accountId,
+      @RequestParam(defaultValue = "") String search,
+      @RequestParam(required = false) LocalDate start,
+      @RequestParam(required = false) LocalDate end,
+      @RequestParam(required = false) java.math.BigDecimal minimum,
+      @RequestParam(required = false) java.math.BigDecimal maximum,
+      @RequestParam(required = false) Long participant) {
+    StringBuilder sql =
+        new StringBuilder(
+            "select e.* from entries e join accounts a on a.id=e.account_id where position(lower(?)"
+                + " in lower(category||' '||description||' '||tags))>0");
+    List<Object> args = new ArrayList<>();
+    args.add(search);
+    Object[][] filters = {
+      {"e.account_id=?", accountId},
+      {"e.day>=?", start},
+      {"e.day<=?", end},
+      {"e.amount>=?", minimum},
+      {"e.amount<=?", maximum},
+      {"a.owner_id=?", participant}
+    };
+    for (var filter : filters)
+      if (filter[1] != null) {
+        sql.append(" and ").append(filter[0]);
+        args.add(filter[1]);
+      }
+    return db.queryForList(sql.append(" order by e.day desc,e.id").toString(), args.toArray());
   }
 }

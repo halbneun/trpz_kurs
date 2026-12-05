@@ -65,6 +65,16 @@ drop policy if exists change_scope on goals;
 create policy change_scope on goals for update using (household_id=nullif(current_setting('finance.house',true),'')::bigint and current_setting('finance.owner',true)='true') with check (household_id=nullif(current_setting('finance.house',true),'')::bigint and current_setting('finance.owner',true)='true');
 drop policy if exists remove_scope on goals;
 create policy remove_scope on goals for delete using (household_id=nullif(current_setting('finance.house',true),'')::bigint and current_setting('finance.owner',true)='true');
+alter table fund_spending enable row level security;
+grant select,insert,update,delete on fund_spending to finance_client;
+drop policy if exists read_scope on fund_spending;
+create policy read_scope on fund_spending for select using (exists(select 1 from goals g where g.id=fund_spending.goal_id));
+drop policy if exists add_scope on fund_spending;
+create policy add_scope on fund_spending for insert with check (exists(select 1 from goals g where g.id=fund_spending.goal_id) and current_setting('finance.owner',true)='true');
+drop policy if exists change_scope on fund_spending;
+create policy change_scope on fund_spending for update using (exists(select 1 from goals g where g.id=fund_spending.goal_id) and current_setting('finance.owner',true)='true') with check (exists(select 1 from goals g where g.id=fund_spending.goal_id) and current_setting('finance.owner',true)='true');
+drop policy if exists remove_scope on fund_spending;
+create policy remove_scope on fund_spending for delete using (exists(select 1 from goals g where g.id=fund_spending.goal_id) and current_setting('finance.owner',true)='true');
 alter table contributions enable row level security;
 grant select,insert,update,delete on contributions to finance_client;
 drop policy if exists read_scope on contributions;
@@ -115,7 +125,67 @@ drop policy if exists change_scope on accruals;
 create policy change_scope on accruals for update using (exists(select 1 from contracts c join accounts a on a.id=c.account_id where c.id=accruals.contract_id and a.owner_id=nullif(current_setting('finance.uid',true),'')::bigint and not a.archived)) with check (exists(select 1 from contracts c join accounts a on a.id=c.account_id where c.id=accruals.contract_id and a.owner_id=nullif(current_setting('finance.uid',true),'')::bigint and not a.archived));
 drop policy if exists remove_scope on accruals;
 create policy remove_scope on accruals for delete using (exists(select 1 from contracts c join accounts a on a.id=c.account_id where c.id=accruals.contract_id and a.owner_id=nullif(current_setting('finance.uid',true),'')::bigint and not a.archived));
+
 alter table accounts add column if not exists currency text not null default 'UAH';
 alter table entries add column if not exists fx_rate numeric(19,8) not null default 1;
 create table if not exists fx_rates(code text not null,day date not null,rate numeric(19,8) not null check(rate>0),primary key(code,day));
 grant select,insert on fx_rates to finance_client;
+
+create table if not exists categories(id bigint generated always as identity primary key,name text not null,parent bigint references categories(id),household_id bigint references households(id) default nullif(current_setting('finance.house',true),'')::bigint);
+create table if not exists entry_parts(entry_id uuid references entries(id),part_no int,item text not null,category text not null,amount numeric(18,2) not null,primary key(entry_id,part_no));
+create unique index if not exists category_name_scope on categories(coalesce(household_id,0),coalesce(parent,0),name);
+insert into categories(name) values('Продукти'),('Транспорт'),('Житло'),('Здоров’я'),('Дохід') on conflict do nothing;
+grant usage on all sequences in schema public to finance_client;
+alter table categories enable row level security;
+grant select,insert on categories to finance_client;
+drop policy if exists read_scope on categories;
+create policy read_scope on categories for select using(household_id is null or household_id=nullif(current_setting('finance.house',true),'')::bigint);
+drop policy if exists add_scope on categories;
+create policy add_scope on categories for insert with check(household_id=nullif(current_setting('finance.house',true),'')::bigint);
+alter table entry_parts enable row level security;
+grant select,insert,update,delete on entry_parts to finance_client;
+drop policy if exists read_scope on entry_parts;
+create policy read_scope on entry_parts for select using (exists(select 1 from entries e join accounts a on a.id=e.account_id where e.id=entry_parts.entry_id));
+drop policy if exists add_scope on entry_parts;
+create policy add_scope on entry_parts for insert with check (exists(select 1 from entries e join accounts a on a.id=e.account_id where e.id=entry_parts.entry_id and a.owner_id=nullif(current_setting('finance.uid',true),'')::bigint and not a.archived));
+drop policy if exists change_scope on entry_parts;
+create policy change_scope on entry_parts for update using (exists(select 1 from entries e join accounts a on a.id=e.account_id where e.id=entry_parts.entry_id and a.owner_id=nullif(current_setting('finance.uid',true),'')::bigint and not a.archived)) with check (exists(select 1 from entries e join accounts a on a.id=e.account_id where e.id=entry_parts.entry_id and a.owner_id=nullif(current_setting('finance.uid',true),'')::bigint and not a.archived));
+drop policy if exists remove_scope on entry_parts;
+create policy remove_scope on entry_parts for delete using (exists(select 1 from entries e join accounts a on a.id=e.account_id where e.id=entry_parts.entry_id and a.owner_id=nullif(current_setting('finance.uid',true),'')::bigint and not a.archived));
+
+alter table contributions add column if not exists booked_day date;
+update contributions c set booked_day=e.day from entries e where e.id=c.id and c.booked_day is null;
+alter table contributions alter column booked_day set default current_date;
+
+alter table contributions add column if not exists user_id bigint references app_users(id) default nullif(current_setting('finance.uid',true),'')::bigint;
+update contributions c set user_id=a.owner_id from accounts a where a.id=c.account_id and c.user_id is null and a.owner_id is not null;
+
+create table if not exists budgets(household_id bigint not null references households(id) default nullif(current_setting('finance.house',true),'')::bigint,month date not null,category text not null,planned numeric(18,2) not null check(planned>0),primary key(household_id,month,category));
+alter table budgets enable row level security;
+grant select,insert,update,delete on budgets to finance_client;
+drop policy if exists read_scope on budgets;
+create policy read_scope on budgets for select using (household_id=nullif(current_setting('finance.house',true),'')::bigint);
+drop policy if exists add_scope on budgets;
+create policy add_scope on budgets for insert with check (household_id=nullif(current_setting('finance.house',true),'')::bigint and current_setting('finance.owner',true)='true');
+drop policy if exists change_scope on budgets;
+create policy change_scope on budgets for update using (household_id=nullif(current_setting('finance.house',true),'')::bigint and current_setting('finance.owner',true)='true') with check (household_id=nullif(current_setting('finance.house',true),'')::bigint and current_setting('finance.owner',true)='true');
+drop policy if exists remove_scope on budgets;
+create policy remove_scope on budgets for delete using (household_id=nullif(current_setting('finance.house',true),'')::bigint and current_setting('finance.owner',true)='true');
+
+alter table entry_events add column if not exists actor bigint references app_users(id);
+alter table entry_events add column if not exists before_values jsonb;
+alter table entry_events add column if not exists after_values jsonb;
+create or replace function log_entry_state() returns trigger language plpgsql as '
+begin
+    if TG_OP = ''INSERT'' then
+        insert into entry_events(entry_id,previous,current,actor,after_values) values(new.id,null,new.status,nullif(current_setting(''finance.uid'',true),'''')::bigint,to_jsonb(new));
+    elsif old is distinct from new then
+        insert into entry_events(entry_id,previous,current,actor,before_values,after_values) values(new.id,old.status,new.status,nullif(current_setting(''finance.uid'',true),'''')::bigint,to_jsonb(old),to_jsonb(new));
+    end if;
+    return new;
+end';
+drop trigger if exists entry_event on entries;
+create trigger entry_event after insert or update on entries for each row execute function log_entry_state();
+create index if not exists entries_account_day on entries(account_id,day);
+create index if not exists entries_posted_day on entries(day) where status='POSTED';
+create index if not exists accounts_household on accounts(household_id);

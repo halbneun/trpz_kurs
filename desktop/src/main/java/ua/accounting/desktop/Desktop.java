@@ -238,7 +238,25 @@ public class Desktop extends Application {
     window.setTitle("Особиста бухгалтерія");
     window.setScene(new Scene(page, 950, 600));
     window.show();
-    attempt(this::refresh);
+    attempt(
+        () -> {
+          refresh();
+          var due = Api.get("ledger/upcoming");
+          if (!due.isEmpty()) {
+            var next = due.get(0);
+            status.setText(
+                "Платежів у найближчі 7 днів: "
+                    + due.size()
+                    + ". Найближчий: "
+                    + next.path("day").asText()
+                    + " · "
+                    + next.path("category").asText()
+                    + " · "
+                    + next.path("amount").asText()
+                    + " "
+                    + next.path("currency").asText());
+          }
+        });
   }
 
   void extensions() {
