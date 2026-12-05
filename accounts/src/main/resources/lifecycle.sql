@@ -13,3 +13,5 @@ begin
 end';
 drop trigger if exists entry_event on entries;
 create trigger entry_event after insert or update of status on entries for each row execute function log_entry_state();
+
+alter table receipts add column if not exists original_pdf bytea;

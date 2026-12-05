@@ -113,7 +113,7 @@ public class Planning {
         db.update(
             """
             insert into receipts(entry_id,image,mime) select id,?,? from entries where id=? and kind='EXPENSE'
-            on conflict(entry_id) do update set image=excluded.image,mime=excluded.mime
+            on conflict(entry_id) do update set image=excluded.image,mime=excluded.mime,original_pdf=null
             """,
             image,
             mime,

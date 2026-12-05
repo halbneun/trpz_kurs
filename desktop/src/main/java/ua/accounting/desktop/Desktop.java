@@ -247,6 +247,7 @@ public class Desktop extends Application {
     new ExchangeTab(this).install();
     new ContractsTab(this).install();
     new OperationsTab(this).install();
+    new ReceiptEntryTab(this).install();
     new CategoryTab(this).install();
   }
 
