@@ -19,6 +19,12 @@ services:
       - "127.0.0.1:55433:5432"
     volumes:
       - exchange-data:/var/lib/postgresql/data
+  receipt-ocr:
+    build:
+      context: .
+      dockerfile: receipts/Dockerfile
+    ports:
+      - "127.0.0.1:8084:8084"
 volumes:
   ledger-data:
   exchange-data:

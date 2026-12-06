@@ -1,7 +1,6 @@
 import java.nio.file.*;
 import java.sql.*;
 
-/** Assigns unowned records from the single-user release to the chosen local owner. */
 public class ClaimLegacy {
   public static void main(String[] args) throws Exception {
     if (args.length != 2)
